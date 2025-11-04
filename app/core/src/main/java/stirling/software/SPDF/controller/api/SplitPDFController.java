@@ -17,7 +17,6 @@ import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.multipart.MultipartFile;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -54,15 +53,10 @@ public class SplitPDFController {
     public ResponseEntity<byte[]> splitPdf(@ModelAttribute PDFWithPageNums request)
             throws IOException {
 
-        PDDocument document = null;
         List<ByteArrayOutputStream> splitDocumentsBoas = new ArrayList<>();
-        TempFile outputTempFile = null;
 
-        try {
-            outputTempFile = new TempFile(tempFileManager, ".zip");
-
-            MultipartFile file = request.getFileInput();
-            document = pdfDocumentFactory.load(file);
+        try (TempFile outputTempFile = new TempFile(tempFileManager, ".zip");
+                PDDocument document = pdfDocumentFactory.load(request.getFileInput())) {
 
             int totalPages = document.getNumberOfPages();
             List<Integer> pageNumbers = request.getPageNumbersList(document, false);
@@ -100,17 +94,14 @@ public class SplitPDFController {
                 }
             }
 
-            document.close();
-
-            String baseFilename = GeneralUtils.removeExtension(file.getOriginalFilename());
+            String baseFilename =
+                    GeneralUtils.removeExtension(request.getFileInput().getOriginalFilename());
 
             try (ZipOutputStream zipOut =
                     new ZipOutputStream(Files.newOutputStream(outputTempFile.getPath()))) {
                 int splitDocumentsSize = splitDocumentsBoas.size();
                 for (int i = 0; i < splitDocumentsSize; i++) {
-                    StringBuilder sb = new StringBuilder(baseFilename.length() + 10);
-                    sb.append(baseFilename).append('_').append(i + 1).append(".pdf");
-                    String fileName = sb.toString();
+                    String fileName = baseFilename + '_' + (i + 1) + ".pdf";
 
                     ByteArrayOutputStream baos = splitDocumentsBoas.get(i);
                     byte[] pdf = baos.toByteArray();
@@ -130,27 +121,18 @@ public class SplitPDFController {
             byte[] data = Files.readAllBytes(outputTempFile.getPath());
 
             String zipFilename =
-                    GeneralUtils.generateFilename(file.getOriginalFilename(), "_split.zip");
+                    GeneralUtils.generateFilename(
+                            request.getFileInput().getOriginalFilename(), "_split.zip");
             return WebResponseUtils.bytesToWebResponse(
                     data, zipFilename, MediaType.APPLICATION_OCTET_STREAM);
 
         } finally {
             try {
-                // Close the main document
-                if (document != null) {
-                    document.close();
-                }
-
                 // Close all ByteArrayOutputStreams
                 for (ByteArrayOutputStream baos : splitDocumentsBoas) {
                     if (baos != null) {
                         baos.close();
                     }
-                }
-
-                // Close the output temporary file
-                if (outputTempFile != null) {
-                    outputTempFile.close();
                 }
             } catch (Exception e) {
                 log.error("Error while cleaning up resources", e);

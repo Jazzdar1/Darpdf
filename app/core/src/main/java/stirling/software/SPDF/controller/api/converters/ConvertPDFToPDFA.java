@@ -7,13 +7,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Calendar;
 import java.util.Collections;
-import java.util.GregorianCalendar;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -124,7 +121,7 @@ public class ConvertPDFToPDFA {
                 pdfaPart = 1;
                 preProcessedFile = preProcessHighlights(tempInputFile.toFile());
             }
-            Set<String> missingFonts = new HashSet<>();
+            Set<String> missingFonts;
             boolean needImgs;
             try (PDDocument doc = Loader.loadPDF(preProcessedFile)) {
                 missingFonts = findUnembeddedFontNames(doc);
@@ -298,9 +295,7 @@ public class ConvertPDFToPDFA {
                             continue;
                         }
                     }
-                    if (newFont != null) {
-                        baseRes.put(fontKey, newFont);
-                    }
+                    baseRes.put(fontKey, newFont);
                 }
             }
         }
@@ -566,24 +561,12 @@ public class ConvertPDFToPDFA {
             adobePdfSchema.setKeywords(keywords);
         }
 
-        // Set creation and modification dates using java.time and convert to GregorianCalendar
-        Instant nowInstant = Instant.now();
-        ZonedDateTime nowZdt = ZonedDateTime.ofInstant(nowInstant, ZoneId.of("UTC"));
-        GregorianCalendar nowCal = GregorianCalendar.from(nowZdt);
+        // Set creation and modification dates using Calendar
+        Calendar nowCal = Calendar.getInstance();
+        nowCal.setTimeInMillis(System.currentTimeMillis());
 
-        java.util.Calendar originalCreationDate = docInfo.getCreationDate();
-        GregorianCalendar creationCal;
-        if (originalCreationDate == null) {
-            creationCal = nowCal;
-        } else if (originalCreationDate instanceof GregorianCalendar) {
-            creationCal = (GregorianCalendar) originalCreationDate;
-        } else {
-            // convert other Calendar implementations to GregorianCalendar preserving instant
-            creationCal =
-                    GregorianCalendar.from(
-                            ZonedDateTime.ofInstant(
-                                    originalCreationDate.toInstant(), ZoneId.of("UTC")));
-        }
+        Calendar originalCreationDate = docInfo.getCreationDate();
+        Calendar creationCal = (originalCreationDate != null) ? originalCreationDate : nowCal;
 
         docInfo.setCreationDate(creationCal);
         xmpBasicSchema.setCreateDate(creationCal);
@@ -604,6 +587,11 @@ public class ConvertPDFToPDFA {
     private void addICCProfileIfNotPresent(PDDocument document) throws Exception {
         if (document.getDocumentCatalog().getOutputIntents().isEmpty()) {
             try (InputStream colorProfile = getClass().getResourceAsStream("/icc/sRGB2014.icc")) {
+                if (colorProfile == null) {
+                    throw new IllegalStateException(
+                            "ICC profile resource not found: /icc/sRGB2014.icc");
+                }
+
                 PDOutputIntent outputIntent = new PDOutputIntent(document, colorProfile);
                 outputIntent.setInfo("sRGB IEC61966-2.1");
                 outputIntent.setOutputCondition("sRGB IEC61966-2.1");
@@ -695,12 +683,12 @@ public class ConvertPDFToPDFA {
                             COSDictionary groupDict =
                                     (COSDictionary) pageDict.getDictionaryObject(COSName.GROUP);
 
-                            if (groupDict != null) {
-                                if (COSName.TRANSPARENCY
-                                        .getName()
-                                        .equalsIgnoreCase(groupDict.getNameAsString(COSName.S))) {
-                                    pageDict.removeItem(COSName.GROUP);
-                                }
+                            if (groupDict != null
+                                    && COSName.TRANSPARENCY
+                                            .getName()
+                                            .equalsIgnoreCase(
+                                                    groupDict.getNameAsString(COSName.S))) {
+                                pageDict.removeItem(COSName.GROUP);
                             }
                         }
                     }
